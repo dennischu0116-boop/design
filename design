@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>理想狀態撞球碰撞模擬 (高度/速度模式)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap');
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #1a202c;
+            color: #e2e8f0;
+            overflow: hidden; /* 防止滾動 */
+        }
+        canvas {
+            background: radial-gradient(circle, #2e8b57 0%, #1a5234 100%);
+            border: 15px solid #5d4037;
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            cursor: crosshair;
+        }
+        .control-panel {
+            background-color: rgba(31, 41, 55, 0.95);
+            backdrop-filter: blur(5px);
+        }
+        /* 自定義滑塊樣式 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #4fd1c5;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 5px rgba(0,0,0,0.3);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #4a5568;
+            border-radius: 2px;
+        }
+        .section-title {
+            font-size: 0.85rem;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.5rem;
+            border-bottom: 1px solid #475569;
+            padding-bottom: 0.25rem;
+        }
+        .mode-switch label {
+            cursor: pointer;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            transition: all 0.2s;
+            border: 1px solid #4a5568;
+        }
+        .mode-switch input[type="radio"]:checked + span {
+            background-color: #38b2ac;
+            color: white;
+            font-weight: bold;
+        }
+        .mode-switch input[type="radio"] {
+            display: none;
+        }
+        .input-group {
+            transition: opacity 0.3s ease;
+        }
+        .hidden-control {
+            display: none;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col md:flex-row">
+
+    <!-- 左側/上方：模擬畫布 -->
+    <div class="flex-1 flex justify-center items-center p-4 relative bg-gray-900">
+        <canvas id="simCanvas"></canvas>
+        
+        <!-- 提示覆蓋層 -->
+        <div id="startOverlay" class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div class="bg-black bg-opacity-60 text-white px-8 py-4 rounded-full text-xl font-bold animate-pulse shadow-xl border border-teal-500">
+                點擊「發射」開始實驗
+            </div>
+        </div>
+    </div>
+
+    <!-- 右側/下方：控制面板 -->
+    <div class="control-panel w-full md:w-80 p-6 flex flex-col gap-4 border-l border-gray-700 overflow-y-auto">
+        <div>
+            <h1 class="text-2xl font-bold text-teal-400 mb-1">理想碰撞實驗</h1>
+            <p class="text-xs text-gray-400">無摩擦力環境 | 動量守恆模擬</p>
+        </div>
+
+        <!-- 白球控制 -->
+        <div class="space-y-3 bg-gray-800 p-3 rounded-lg border border-gray-700">
+            <div class="section-title flex justify-between items-center">
+                <span>白球設定 (發射球)</span>
+            </div>
+            
+            <!-- 模式選擇 -->
+            <div class="flex gap-2 mb-2 mode-switch justify-center bg-gray-700 p-1 rounded">
+                <label>
+                    <input type="radio" name="whiteMode" value="speed" checked>
+                    <span class="px-3 py-1 rounded block">速度模式</span>
+                </label>
+                <label>
+                    <input type="radio" name="whiteMode" value="height">
+                    <span class="px-3 py-1 rounded block">高度模式</span>
+                </label>
+            </div>
+
+            <!-- 速度輸入 -->
+            <div id="whiteSpeedGroup" class="input-group">
+                <div class="flex justify-between mb-1">
+                    <label class="text-sm font-medium text-teal-200">初始速度</label>
+                    <span id="speedVal" class="text-sm text-teal-300 font-mono">12.0</span>
+                </div>
+                <input type="range" id="speedRange" min="0" max="25" step="0.5" value="12">
+            </div>
+
+            <!-- 高度輸入 -->
+            <div id="whiteHeightGroup" class="input-group hidden-control">
+                <div class="flex justify-between mb-1">
+                    <label class="text-sm font-medium text-orange-200">斜坡高度 (cm)</label>
+                    <span id="heightVal" class="text-sm text-orange-300 font-mono">30.0</span>
+                </div>
+                <input type="range" id="heightRange" min="0" max="100" step="1" value="30">
+                <p class="text-xs text-gray-500 mt-1 text-right">轉換速度: <span id="whiteConvertedSpeed" class="text-orange-400">--</span></p>
+            </div>
+
+            <div class="pt-2 border-t border-gray-700 mt-2">
+                <div class="flex justify-between mb-1">
+                    <label class="text-sm font-medium">發射角度 (度)</label>
+                    <span id="angleVal" class="text-sm text-teal-300 font-mono">0°</span>
+                </div>
+                <input type="range" id="angleRange" min="-45" max="45" step="1" value="0">
+            </div>
+        </div>
+
+        <!-- 黑球控制 -->
+        <div class="space-y-3 bg-gray-800 p-3 rounded-lg border border-gray-700">
+            <div class="section-title flex justify-between items-center">
+                <span>黑球設定 (目標)</span>
+                <label class="flex items-center space-x-2 cursor-pointer bg-gray-700 px-2 py-1 rounded border border-gray-600 hover:bg-gray-600 transition">
+                    <input type="checkbox" id="activeBlackBall" class="form-checkbox h-4 w-4 text-teal-500 rounded border-gray-500 bg-gray-800">
+                    <span class="text-xs text-teal-400 font-bold">啟用發射</span>
+                </label>
+            </div>
+
+            <!-- 黑球位置 (總是可用) -->
+            <div>
+                <div class="flex justify-between mb-1">
+                    <label class="text-sm font-medium">垂直位置偏移</label>
+                    <span id="offsetVal" class="text-sm text-teal-300 font-mono">0</span>
+                </div>
+                <input type="range" id="offsetRange" min="-100" max="100" step="1" value="0">
+            </div>
+
+            <!-- 黑球動態設定 -->
+            <div id="blackBallControls" class="opacity-50 pointer-events-none transition-opacity duration-300 space-y-3 pt-2 border-t border-gray-700 mt-2">
+                
+                 <!-- 模式選擇 -->
+                 <div class="flex gap-2 mb-2 mode-switch justify-center bg-gray-700 p-1 rounded">
+                    <label>
+                        <input type="radio" name="blackMode" value="speed" checked>
+                        <span class="px-3 py-1 rounded block">速度模式</span>
+                    </label>
+                    <label>
+                        <input type="radio" name="blackMode" value="height">
+                        <span class="px-3 py-1 rounded block">高度模式</span>
+                    </label>
+                </div>
+
+                <!-- 速度輸入 -->
+                <div id="blackSpeedGroup" class="input-group">
+                    <div class="flex justify-between mb-1">
+                        <label class="text-sm font-medium text-teal-200">黑球速度</label>
+                        <span id="blackSpeedInputVal" class="text-sm text-teal-300 font-mono">10.0</span>
+                    </div>
+                    <input type="range" id="blackSpeedInput" min="0" max="25" step="0.5" value="10">
+                </div>
+
+                <!-- 高度輸入 -->
+                <div id="blackHeightGroup" class="input-group hidden-control">
+                    <div class="flex justify-between mb-1">
+                        <label class="text-sm font-medium text-orange-200">斜坡高度 (cm)</label>
+                        <span id="blackHeightVal" class="text-sm text-orange-300 font-mono">20.0</span>
+                    </div>
+                    <input type="range" id="blackHeightRange" min="0" max="100" step="1" value="20">
+                    <p class="text-xs text-gray-500 mt-1 text-right">轉換速度: <span id="blackConvertedSpeed" class="text-orange-400">--</span></p>
+                </div>
+
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <label class="text-sm font-medium">發射角度 (度)</label>
+                        <span id="blackAngleVal" class="text-sm text-teal-300 font-mono">180°</span>
+                    </div>
+                    <input type="range" id="blackAngleInput" min="135" max="225" step="1" value="180">
+                </div>
+            </div>
+        </div>
+
+        <!-- 按鈕區 -->
+        <div class="flex gap-2 mt-2">
+            <button id="resetBtn" class="flex-1 py-3 px-4 bg-gray-600 hover:bg-gray-500 rounded font-bold transition border-b-4 border-gray-800 active:border-b-0 active:translate-y-1">重置</button>
+            <button id="shootBtn" class="flex-1 py-3 px-4 bg-teal-600 hover:bg-teal-500 text-white rounded font-bold transition shadow-lg border-b-4 border-teal-800 active:border-b-0 active:translate-y-1">發射</button>
+        </div>
+
+        <!-- 數據顯示區 -->
+        <div class="bg-black bg-opacity-40 p-3 rounded text-sm space-y-1 font-mono border border-gray-700">
+            <div class="text-gray-400 border-b border-gray-700 pb-1 mb-1 text-xs uppercase tracking-wider">即時數據</div>
+            
+            <!-- 白球數據 -->
+            <div class="mb-2">
+                <div class="flex justify-between items-center">
+                    <span class="text-white flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-white"></div> 白球速度:</span>
+                    <span id="whiteSpeed" class="text-teal-400 font-bold">0.00</span>
+                </div>
+                <div class="flex justify-between items-center text-xs">
+                    <span class="text-gray-400 ml-5">動量 (P):</span>
+                    <span id="whiteMomentum" class="text-blue-400">0.00</span>
+                </div>
+            </div>
+
+            <!-- 黑球數據 -->
+            <div class="mb-2">
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-300 flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-black border border-gray-600"></div> 黑球速度:</span>
+                    <span id="blackSpeed" class="text-teal-400 font-bold">0.00</span>
+                </div>
+                <div class="flex justify-between items-center text-xs">
+                    <span class="text-gray-400 ml-5">動量 (P):</span>
+                    <span id="blackMomentum" class="text-blue-400">0.00</span>
+                </div>
+            </div>
+
+            <!-- 總體數據 -->
+            <div class="flex justify-between border-t border-gray-700 pt-1 mt-1">
+                <span class="text-gray-400">總動能 (E<sub>k</sub>):</span>
+                <span id="totalKe" class="text-yellow-400 font-bold">0.00</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-gray-400">總動量 (|P<sub>total</sub>|):</span>
+                <span id="totalMomentum" class="text-blue-400 font-bold">0.00</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 狀態變數
+        let animationId;
+        let isRunning = false;
+        
+        // 物理常數
+        const BALL_RADIUS = 15;
+        const BALL_MASS = 1;
+        // 物理換算係數
+        // 假設 h in cm, v = sqrt(2*g*h). g=980 cm/s^2.
+        // 假設畫布寬度對應約 250cm.
+        // 經過換算，高度轉換為模擬速度的係數約為 2.36 (對應 30cm 高度約 = 模擬速度 13)
+        const HEIGHT_TO_SPEED_SCALE = 2.4; 
+
+        // UI 元素
+        const startOverlay = document.getElementById('startOverlay');
+        
+        // 顯示元素
+        const whiteSpeedDisplay = document.getElementById('whiteSpeed');
+        const whiteMomentumDisplay = document.getElementById('whiteMomentum');
+        const blackSpeedDisplay = document.getElementById('blackSpeed');
+        const blackMomentumDisplay = document.getElementById('blackMomentum');
+        const totalKeDisplay = document.getElementById('totalKe');
+        const totalMomentumDisplay = document.getElementById('totalMomentum');
+
+        const shootBtn = document.getElementById('shootBtn');
+        const resetBtn = document.getElementById('resetBtn');
+
+        // 白球 UI
+        const whiteModeRadios = document.getElementsByName('whiteMode');
+        const speedInput = document.getElementById('speedRange');
+        const speedVal = document.getElementById('speedVal');
+        const whiteSpeedGroup = document.getElementById('whiteSpeedGroup');
+        const heightInput = document.getElementById('heightRange');
+        const heightVal = document.getElementById('heightVal');
+        const whiteHeightGroup = document.getElementById('whiteHeightGroup');
+        const whiteConvertedSpeed = document.getElementById('whiteConvertedSpeed');
+        const angleInput = document.getElementById('angleRange');
+        const angleVal = document.getElementById('angleVal');
+
+        // 黑球 UI
+        const activeBlackBallCheck = document.getElementById('activeBlackBall');
+        const blackBallControls = document.getElementById('blackBallControls');
+        const blackModeRadios = document.getElementsByName('blackMode');
+        const blackSpeedGroup = document.getElementById('blackSpeedGroup');
+        const blackHeightGroup = document.getElementById('blackHeightGroup');
+        const blackSpeedInput = document.getElementById('blackSpeedInput');
+        const blackSpeedInputVal = document.getElementById('blackSpeedInputVal');
+        const blackHeightInput = document.getElementById('blackHeightRange');
+        const blackHeightVal = document.getElementById('blackHeightVal');
+        const blackConvertedSpeed = document.getElementById('blackConvertedSpeed');
+        const blackAngleInput = document.getElementById('blackAngleInput');
+        const blackAngleVal = document.getElementById('blackAngleVal');
+        const offsetInput = document.getElementById('offsetRange');
+        const offsetVal = document.getElementById('offsetVal');
+
+        // 輔助函數：計算從高度轉換的速度
+        function calcSpeedFromHeight(h) {
+            // v = scale * sqrt(h)
+            // 物理上 v ~ sqrt(h)
+            if (h <= 0) return 0;
+            return (Math.sqrt(h) * HEIGHT_TO_SPEED_SCALE).toFixed(1);
+        }
+
+        function getWhiteSpeed() {
+            const mode = document.querySelector('input[name="whiteMode"]:checked').value;
+            if (mode === 'speed') {
+                return parseFloat(speedInput.value);
+            } else {
+                return parseFloat(calcSpeedFromHeight(parseFloat(heightInput.value)));
+            }
+        }
+
+        function getBlackSpeed() {
+            const mode = document.querySelector('input[name="blackMode"]:checked').value;
+            if (mode === 'speed') {
+                return parseFloat(blackSpeedInput.value);
+            } else {
+                return parseFloat(calcSpeedFromHeight(parseFloat(blackHeightInput.value)));
+            }
+        }
+
+        // 模式切換邏輯
+        function setupModeSwitch(radios, speedGroup, heightGroup, updateFn) {
+            radios.forEach(radio => {
+                radio.addEventListener('change', (e) => {
+                    if (e.target.value === 'speed') {
+                        speedGroup.classList.remove('hidden-control');
+                        heightGroup.classList.add('hidden-control');
+                    } else {
+                        speedGroup.classList.add('hidden-control');
+                        heightGroup.classList.remove('hidden-control');
+                    }
+                    if(!isRunning) draw();
+                    if(updateFn) updateFn();
+                });
+            });
+        }
+
+        // 設定白球切換
+        setupModeSwitch(whiteModeRadios, whiteSpeedGroup, whiteHeightGroup, () => {
+             whiteConvertedSpeed.innerText = calcSpeedFromHeight(heightInput.value);
+        });
+
+        // 設定黑球切換
+        setupModeSwitch(blackModeRadios, blackSpeedGroup, blackHeightGroup, () => {
+            blackConvertedSpeed.innerText = calcSpeedFromHeight(blackHeightInput.value);
+        });
+
+        // 黑球啟用邏輯
+        activeBlackBallCheck.addEventListener('change', (e) => {
+            if (e.target.checked) {
+                blackBallControls.classList.remove('opacity-50', 'pointer-events-none');
+            } else {
+                blackBallControls.classList.add('opacity-50', 'pointer-events-none');
+            }
+            if(!isRunning) draw();
+        });
+
+        class Ball {
+            constructor(x, y, color, label) {
+                this.x = x;
+                this.y = y;
+                this.vx = 0;
+                this.vy = 0;
+                this.color = color;
+                this.label = label;
+                this.mass = BALL_MASS;
+                this.radius = BALL_RADIUS;
+                this.trail = []; 
+            }
+
+            draw() {
+                // 畫軌跡
+                if (this.trail.length > 1) {
+                    ctx.beginPath();
+                    ctx.strokeStyle = this.color === 'white' ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.3)';
+                    ctx.lineWidth = 2;
+                    ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                    for (let i = 1; i < this.trail.length; i++) {
+                        ctx.lineTo(this.trail[i].x, this.trail[i].y);
+                    }
+                    ctx.stroke();
+                }
+
+                // 畫球體
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                
+                // 立體感光影
+                let gradient = ctx.createRadialGradient(
+                    this.x - 5, this.y - 5, 2, 
+                    this.x, this.y, this.radius
+                );
+                gradient.addColorStop(0, "rgba(255,255,255,0.3)");
+                gradient.addColorStop(1, "rgba(0,0,0,0.1)");
+                ctx.fillStyle = gradient;
+                ctx.fill();
+
+                ctx.strokeStyle = "#333";
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                if (this.label === '8') {
+                    ctx.fillStyle = "white";
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = "black";
+                    ctx.font = "bold 8px Arial";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText("8", this.x, this.y);
+                }
+            }
+
+            update() {
+                if (Math.abs(this.vx) > 0 || Math.abs(this.vy) > 0) {
+                    if (frameCount % 3 === 0) {
+                        this.trail.push({x: this.x, y: this.y});
+                        if (this.trail.length > 100) this.trail.shift();
+                    }
+                }
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // 邊界反彈
+                if (this.x - this.radius < 0) {
+                    this.x = this.radius;
+                    this.vx = -this.vx;
+                } else if (this.x + this.radius > canvas.width) {
+                    this.x = canvas.width - this.radius;
+                    this.vx = -this.vx;
+                }
+
+                if (this.y - this.radius < 0) {
+                    this.y = this.radius;
+                    this.vy = -this.vy;
+                } else if (this.y + this.radius > canvas.height) {
+                    this.y = canvas.height - this.radius;
+                    this.vy = -this.vy;
+                }
+            }
+        }
+
+        let ball1, ball2;
+        let frameCount = 0;
+
+        function resizeCanvas() {
+            const container = canvas.parentElement;
+            canvas.width = container.clientWidth - 30;
+            canvas.height = Math.min(container.clientWidth * 0.6, container.clientHeight - 30);
+            resetSimulation();
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+
+        function resetSimulation() {
+            isRunning = false;
+            startOverlay.style.display = 'flex';
+            
+            const startX = 100;
+            const centerY = canvas.height / 2;
+            
+            ball1 = new Ball(startX, centerY, 'white', 'cue');
+            
+            const offset = parseInt(offsetInput.value);
+            let blackStartX = canvas.width * 0.6;
+            if (activeBlackBallCheck.checked) {
+                blackStartX = canvas.width - 100;
+            }
+            ball2 = new Ball(blackStartX, centerY + offset, 'black', '8');
+            
+            draw();
+            updateDisplay();
+        }
+
+        function resolveCollision(b1, b2) {
+            const dx = b2.x - b1.x;
+            const dy = b2.y - b1.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < b1.radius + b2.radius) {
+                const nx = dx / distance;
+                const ny = dy / distance;
+                
+                const overlap = (b1.radius + b2.radius - distance) / 2;
+                b1.x -= overlap * nx;
+                b1.y -= overlap * ny;
+                b2.x += overlap * nx;
+                b2.y += overlap * ny;
+
+                const v1n = b1.vx * nx + b1.vy * ny;
+                const v1t = -b1.vx * ny + b1.vy * nx;
+                const v2n = b2.vx * nx + b2.vy * ny;
+                const v2t = -b2.vx * ny + b2.vy * nx;
+
+                const v1nFinal = v2n;
+                const v2nFinal = v1n;
+
+                b1.vx = v1nFinal * nx - v1t * ny;
+                b1.vy = v1nFinal * ny + v1t * nx;
+                b2.vx = v2nFinal * nx - v2t * ny;
+                b2.vy = v2nFinal * ny + v2t * nx;
+            }
+        }
+
+        function drawVectors(ball, angleRad, speed) {
+            if (speed <= 0) return;
+            
+            const len = 60 + speed * 2;
+            ctx.save();
+            ctx.beginPath();
+            ctx.strokeStyle = ball.color === 'white' ? '#fbbf24' : '#ef4444';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 4]);
+            
+            ctx.moveTo(ball.x, ball.y);
+            ctx.lineTo(ball.x + Math.cos(angleRad) * len, ball.y + Math.sin(angleRad) * len);
+            ctx.stroke();
+            
+            const tipX = ball.x + Math.cos(angleRad) * len;
+            const tipY = ball.y + Math.sin(angleRad) * len;
+            const arrowLen = 10;
+            ctx.beginPath();
+            ctx.setLineDash([]);
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tipX - arrowLen * Math.cos(angleRad - Math.PI/6), tipY - arrowLen * Math.sin(angleRad - Math.PI/6));
+            ctx.lineTo(tipX - arrowLen * Math.cos(angleRad + Math.PI/6), tipY - arrowLen * Math.sin(angleRad + Math.PI/6));
+            ctx.fillStyle = ctx.strokeStyle;
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 標記點
+            ctx.fillStyle = "#1a5234";
+            ctx.beginPath(); ctx.arc(canvas.width * 0.25, canvas.height/2, 3, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(canvas.width * 0.75, canvas.height/2, 3, 0, Math.PI*2); ctx.fill();
+
+            ball1.draw();
+            ball2.draw();
+
+            if (!isRunning) {
+                // 白球指示
+                const whiteAngle = parseFloat(angleInput.value) * (Math.PI / 180);
+                const whiteSpeed = getWhiteSpeed();
+                drawVectors(ball1, whiteAngle, whiteSpeed);
+
+                // 黑球指示
+                if (activeBlackBallCheck.checked) {
+                    const blackAngle = parseFloat(blackAngleInput.value) * (Math.PI / 180);
+                    const blackSpeed = getBlackSpeed();
+                    drawVectors(ball2, blackAngle, blackSpeed);
+                }
+            }
+        }
+
+        function updateDisplay() {
+            const v1 = Math.sqrt(ball1.vx**2 + ball1.vy**2);
+            const v2 = Math.sqrt(ball2.vx**2 + ball2.vy**2);
+            
+            // 動量計算 (P = mv)
+            const p1 = v1 * ball1.mass;
+            const p2 = v2 * ball2.mass;
+
+            // 總動量計算 (向量和)
+            // Px_total = m1*vx1 + m2*vx2
+            // Py_total = m1*vy1 + m2*vy2
+            const pTotalX = ball1.mass * ball1.vx + ball2.mass * ball2.vx;
+            const pTotalY = ball1.mass * ball1.vy + ball2.mass * ball2.vy;
+            const pTotalMag = Math.sqrt(pTotalX**2 + pTotalY**2);
+
+            const ke = 0.5 * BALL_MASS * (v1*v1 + v2*v2);
+            
+            whiteSpeedDisplay.innerText = v1.toFixed(2);
+            whiteMomentumDisplay.innerText = p1.toFixed(2);
+            
+            blackSpeedDisplay.innerText = v2.toFixed(2);
+            blackMomentumDisplay.innerText = p2.toFixed(2);
+            
+            totalKeDisplay.innerText = ke.toFixed(1);
+            totalMomentumDisplay.innerText = pTotalMag.toFixed(2);
+        }
+
+        function update() {
+            if (!isRunning) return;
+
+            frameCount++;
+            
+            ball1.update();
+            ball2.update();
+            resolveCollision(ball1, ball2);
+            
+            updateDisplay();
+
+            draw();
+            animationId = requestAnimationFrame(update);
+        }
+
+        function shoot() {
+            if (isRunning) return;
+            
+            startOverlay.style.display = 'none';
+            
+            // 白球參數
+            const wSpeed = getWhiteSpeed();
+            const wAngle = parseFloat(angleInput.value) * (Math.PI / 180);
+            ball1.vx = Math.cos(wAngle) * wSpeed;
+            ball1.vy = Math.sin(wAngle) * wSpeed;
+            
+            // 黑球參數
+            if (activeBlackBallCheck.checked) {
+                const bSpeed = getBlackSpeed();
+                const bAngle = parseFloat(blackAngleInput.value) * (Math.PI / 180);
+                ball2.vx = Math.cos(bAngle) * bSpeed;
+                ball2.vy = Math.sin(bAngle) * bSpeed;
+            } else {
+                ball2.vx = 0;
+                ball2.vy = 0;
+            }
+
+            isRunning = true;
+            update();
+        }
+
+        // 事件監聽 - 輸入更新
+        speedInput.addEventListener('input', (e) => {
+            speedVal.innerText = parseFloat(e.target.value).toFixed(1);
+            if(!isRunning) draw();
+        });
+        heightInput.addEventListener('input', (e) => {
+            heightVal.innerText = parseFloat(e.target.value).toFixed(1);
+            whiteConvertedSpeed.innerText = calcSpeedFromHeight(e.target.value);
+            if(!isRunning) draw();
+        });
+        angleInput.addEventListener('input', (e) => {
+            angleVal.innerText = e.target.value + "°";
+            if(!isRunning) draw();
+        });
+
+        blackSpeedInput.addEventListener('input', (e) => {
+            blackSpeedInputVal.innerText = parseFloat(e.target.value).toFixed(1);
+            if(!isRunning) draw();
+        });
+        blackHeightInput.addEventListener('input', (e) => {
+            blackHeightVal.innerText = parseFloat(e.target.value).toFixed(1);
+            blackConvertedSpeed.innerText = calcSpeedFromHeight(e.target.value);
+            if(!isRunning) draw();
+        });
+        blackAngleInput.addEventListener('input', (e) => {
+            blackAngleVal.innerText = e.target.value + "°";
+            if(!isRunning) draw();
+        });
+
+        offsetInput.addEventListener('input', (e) => {
+            offsetVal.innerText = e.target.value;
+            if(!isRunning) resetSimulation();
+        });
+
+        shootBtn.addEventListener('click', shoot);
+        
+        resetBtn.addEventListener('click', () => {
+            cancelAnimationFrame(animationId);
+            resetSimulation();
+        });
+
+        // 初始化轉換值
+        whiteConvertedSpeed.innerText = calcSpeedFromHeight(heightInput.value);
+        blackConvertedSpeed.innerText = calcSpeedFromHeight(blackHeightInput.value);
+
+        setTimeout(resizeCanvas, 100);
+
+    </script>
+</body>
+</html>
